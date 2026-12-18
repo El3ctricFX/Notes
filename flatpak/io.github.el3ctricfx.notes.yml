@@ -1,0 +1,68 @@
+# flatpak/io.github.el3ctricfx.notes.yml
+app-id: io.github.el3ctricfx.notes
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+command: notes
+
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  - --filesystem=home
+  - --talk-name=org.freedesktop.portal.*
+  - --env=WEBKIT_DISABLE_DMABUF_RENDERER=1
+  - --env=WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+  - --env=GDK_BACKEND=x11
+
+modules:
+  - name: patchelf
+    buildsystem: simple
+    build-commands:
+      - ./configure --prefix=/app
+      - make -j$FLATPAK_BUILDER_N_JOBS
+      - make install
+    sources:
+      - type: archive
+        path: patchelf-0.18.0.tar.bz2
+        strip-components: 1
+
+  - name: notes
+    buildsystem: simple
+    build-commands:
+      - ar x Notes_0.1.0_amd64.deb
+      - tar -xf data.tar.* -C /app
+
+      # The binary in the .deb is "notes" (Cargo.toml package name).
+      - |
+        case "$(uname -m)" in
+          aarch64) INTERP=/lib/ld-linux-aarch64.so.1 ;;
+          *)       INTERP=/lib64/ld-linux-x86-64.so.2 ;;
+        esac
+        patchelf --set-interpreter "$INTERP" /app/usr/bin/notes
+        patchelf --remove-rpath /app/usr/bin/notes
+        install -Dm755 /app/usr/bin/notes /app/bin/notes
+
+      # Copy icons from /app/usr/share/... to /app/share/... under the app-id.
+      - |
+        for dir in /app/usr/share/icons/hicolor/*/apps; do
+          [ -d "$dir" ] || continue
+          size=$(basename "$(dirname "$dir")")
+          for f in "$dir"/*.png; do
+            [ -f "$f" ] || continue
+            install -Dm644 "$f" "/app/share/icons/hicolor/${size}/apps/io.github.el3ctricfx.notes.png"
+          done
+        done
+
+      # Tauri names the desktop file after productName ("Notes.desktop").
+      # Grab whichever .desktop file is there and rewrite Exec/Icon.
+      - |
+        DESKTOP=$(ls /app/usr/share/applications/*.desktop | head -n1)
+        sed -e 's|^Exec=.*|Exec=notes|' \
+            -e 's|^Icon=.*|Icon=io.github.el3ctricfx.notes|' \
+            "$DESKTOP" > /tmp/notes.desktop
+        install -Dm644 /tmp/notes.desktop /app/share/applications/io.github.el3ctricfx.notes.desktop
+    sources:
+      - type: file
+        path: ../src-tauri/target/release/bundle/deb/Notes_0.1.0_amd64.deb

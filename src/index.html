@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Log.sys</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <title>Notes</title>
+    <link href="fonts/fonts.css" rel="stylesheet">
     <style>
         :root {
             /* Comfortable Graphite Palette */
@@ -606,7 +606,7 @@
     <aside id="sidebar">
         <div class="sidebar-header">
             <div class="status-ring"></div>
-            <h1>Log.sys</h1>
+            <h1>Notes</h1>
         </div>
         <div class="nav-list" id="navList">
             <!-- Navigation items injected here -->
@@ -655,7 +655,7 @@
                 <div class="console-actions">
                     <button onclick="exportJSON()">Download</button>
                     <button style="color: var(--danger);" onclick="clearData()">Wipe State</button>
-                    <button style="background: var(--text); color: var(--bg);" onclick="applyJSON()">Apply State</button>
+                    <button style="background: var(--text); color: var(--bg);" onclick="applyJSON(event)">Apply State</button>
                     <button onclick="toggleConsole()" style="background: transparent;">✖</button>
                 </div>
             </div>
@@ -977,39 +977,80 @@
             }
         }
 
-        function applyJSON() {
+        async function applyJSON(ev) {
+            const btn = ev && ev.currentTarget;
             try {
                 const rawData = document.getElementById('json-editor').value;
                 const parsed = JSON.parse(rawData);
                 if (!Array.isArray(parsed)) throw new Error("Root element must be an array.");
-                
+
                 posts = parsed;
                 save();
                 refreshUI();
-                
-                const btn = event.target;
-                const originalText = btn.textContent;
-                btn.textContent = "State Applied";
-                setTimeout(() => btn.textContent = originalText, 1500);
+
+                if (btn) {
+                    const originalText = btn.textContent;
+                    btn.textContent = "State Applied";
+                    setTimeout(() => btn.textContent = originalText, 1500);
+                }
             } catch (error) {
-                alert("JSON Error: " + error.message);
+                await notify("JSON Error: " + error.message);
             }
         }
 
-        function clearData() {
-            if(confirm("Wipe all data?")) {
+        async function clearData() {
+            if (await askConfirm("Wipe all data?")) {
                 posts = [];
                 save();
                 refreshUI();
             }
         }
 
-        function exportJSON() {
-            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(posts, null, 2));
-            const dlAnchorElem = document.createElement('a');
-            dlAnchorElem.setAttribute("href", dataStr);
-            dlAnchorElem.setAttribute("download", `threads_backup_${Date.now()}.json`);
-            dlAnchorElem.click();
+        async function exportJSON() {
+            const json = JSON.stringify(posts, null, 2);
+            const filename = `threads_backup_${Date.now()}.json`;
+
+            // Desktop app: native "Save As" dialog + write to disk
+            if (tauri && tauri.dialog && tauri.fs) {
+                try {
+                    const path = await tauri.dialog.save({
+                        defaultPath: filename,
+                        filters: [{ name: 'JSON', extensions: ['json'] }]
+                    });
+                    if (!path) return; // cancelled
+                    await tauri.fs.writeTextFile(path, json);
+                } catch (error) {
+                    await notify("Export failed: " + error);
+                }
+                return;
+            }
+
+            // Browser fallback
+            const blob = new Blob([json], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        // ---- Tauri-aware helpers (fall back to browser behaviour outside Tauri) ----
+        const tauri = window.__TAURI__;
+
+        async function notify(message, title = 'Notes') {
+            if (tauri && tauri.dialog) {
+                await tauri.dialog.message(message, { title, kind: 'error' });
+            } else {
+                alert(message);
+            }
+        }
+
+        async function askConfirm(message, title = 'Notes') {
+            if (tauri && tauri.dialog) {
+                return await tauri.dialog.ask(message, { title, kind: 'warning' });
+            }
+            return confirm(message);
         }
 
         // Initialize
